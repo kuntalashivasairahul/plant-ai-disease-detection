@@ -24,6 +24,7 @@ from src.preprocessing.image_processing import (
 )
 from src.prediction.model_loader import load_saved_model, get_class_names, DEFAULT_MODEL_PATH
 from src.prediction.predictor import predict_single
+from src.prediction.gradcam import make_gradcam_heatmap, overlay_heatmap
 from src.web_mining.treatment_search import search_treatments
 
 
@@ -83,36 +84,15 @@ def main():
     # Raw bytes from uploaded image
     bytes_data = uploaded_file.read()
 
-    # ------------------------------------------------------------------
-    # 🔬 Computer Vision Analysis: Original | Edge | HSV
-    # ------------------------------------------------------------------
-    st.subheader("🔬 Computer Vision Analysis")
+    # Decode uploaded image bytes into OpenCV BGR for visualization and preprocessing.
     try:
-        # Decode uploaded image bytes into OpenCV BGR using cv2.imdecode
         np_bytes = np.frombuffer(bytes_data, dtype=np.uint8)
         bgr_image = cv2.imdecode(np_bytes, cv2.IMREAD_COLOR)
         if bgr_image is None:
             raise ValueError("Could not decode image bytes.")
-
-        col_orig, col_edge, col_hsv = st.columns(3)
-
-        with col_orig:
-            st.markdown("**Original Leaf**")
-            rgb_image = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB)
-            st.image(rgb_image, use_container_width=True)
-
-        with col_edge:
-            st.markdown("**Edge Detection**")
-            edge_image = canny_edge_detection(bgr_image)
-            st.image(edge_image, use_container_width=True)
-
-        with col_hsv:
-            st.markdown("**HSV Disease View**")
-            hsv_image = hsv_conversion(bgr_image)
-            hsv_rgb = cv2.cvtColor(hsv_image, cv2.COLOR_HSV2RGB)
-            st.image(hsv_rgb, use_container_width=True)
     except Exception as e:
         st.warning(f"Computer vision analysis failed: {e}")
+        return
 
     st.divider()
 
@@ -150,17 +130,53 @@ def main():
         class_id, class_name, confidence = predictions[0]
         plant_name, disease_name = parse_plant_disease_from_class(class_name)
 
-        # 4. Treatment suggestions
+        # 4. Computer vision views including Grad-CAM explainability
+        rgb_image = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB)
+        edge_image = canny_edge_detection(bgr_image)
+        hsv_rgb = hsv_conversion(bgr_image)
+
+        heatmap_overlay = None
+        try:
+            heatmap = make_gradcam_heatmap(preprocessed, model)
+            heatmap_overlay = overlay_heatmap(heatmap, rgb_image)
+        except Exception:
+            heatmap_overlay = None
+
+        # 5. Treatment suggestions
         suggestions = []
         if plant_name or disease_name:
             with st.spinner("Fetching treatment suggestions..."):
                 suggestions = search_treatments(
                     plant_name or "Plant",
                     disease_name or "disease",
-                    max_results=10,
+                    max_results=8,
                 )
 
-        # 5. Display results
+        # 6. Display results
+        st.subheader("🔬 Computer Vision Analysis")
+        col_orig, col_edge, col_hsv, col_heatmap = st.columns(4)
+
+        with col_orig:
+            st.markdown("**Original Leaf**")
+            st.image(rgb_image, use_container_width=True)
+
+        with col_edge:
+            st.markdown("**Edge Detection**")
+            st.image(edge_image, use_container_width=True)
+
+        with col_hsv:
+            st.markdown("**HSV Disease View**")
+            st.image(hsv_rgb, use_container_width=True)
+
+        with col_heatmap:
+            st.markdown("**AI Attention Heatmap**")
+            if heatmap_overlay is not None:
+                st.image(heatmap_overlay, use_container_width=True)
+            else:
+                st.info("Heatmap unavailable for this model/layer setup.")
+
+        st.divider()
+
         st.subheader("🤖 AI Diagnosis")
         col1, col2, col3 = st.columns(3)
         with col1:
@@ -169,6 +185,8 @@ def main():
             st.metric("Disease detected", disease_name or "—")
         with col3:
             st.metric("Confidence score", f"{confidence:.1%}")
+
+        st.divider()
 
         st.subheader("📋 Top Predictions")
         for i, (cid, cname, conf) in enumerate(predictions, 1):

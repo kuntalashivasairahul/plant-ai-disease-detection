@@ -170,15 +170,17 @@ def canny_edge_detection(
 
 def hsv_conversion(image: np.ndarray) -> np.ndarray:
     """
-    Convert BGR image to HSV color space.
+    Convert BGR image to enhanced HSV view for display.
 
     Args:
         image: BGR image (H, W, 3), uint8.
 
     Returns:
-        numpy.ndarray: HSV image (H, W, 3). H in [0, 180], S and V in [0, 255].
+        numpy.ndarray: RGB image converted from HSV after saturation equalization.
     """
-    return cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    hsv[:, :, 1] = cv2.equalizeHist(hsv[:, :, 1])
+    return cv2.cvtColor(hsv, cv2.COLOR_HSV2RGB)
 
 
 def histogram_equalization(image: np.ndarray, use_color: bool = False) -> np.ndarray:
